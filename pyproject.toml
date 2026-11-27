@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=65.5.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "clinical-fact-checker"
+version = "0.1.0"
+description = "Local CLI tool to fact-check clinical trial brochures and lecture materials against primary scientific literature."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "google-genai>=1.5.0",
+    "pydantic>=2.7.0",
+    "pydantic-settings>=2.3.0",
+    "python-dotenv>=1.0.1",
+    "PyMuPDF>=1.24.0",
+    "pdfplumber>=0.11.0",
+    "python-pptx>=1.0.0",
+    "python-docx>=1.1.2",
+    "httpx>=0.27.0",
+    "tenacity>=8.3.0",
+    "lxml>=5.2.0",
+    "rapidfuzz>=3.9.0",
+    "typer>=0.12.0",
+    "rich>=13.7.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.2.0",
+    "reportlab>=4.2.0",
+]
+
+[project.scripts]
+clinical-fact-check = "main:app"
+
+[tool.setuptools]
+packages = ["parsers", "retrievers", "verifier", "reporter", "utils"]
+py-modules = ["main", "config", "schemas", "pipeline"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-ra"
