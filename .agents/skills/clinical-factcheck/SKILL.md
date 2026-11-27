@@ -3,13 +3,13 @@ name: clinical-factcheck
 description: >-
   Use this skill whenever the user asks to fact-check, verify, audit, or review
   clinical trial brochures, lecture slides, or medical documents (.pdf, .pptx, .docx)
-  against primary scientific literature using Antigravity IDE's own model and quota
-  without requiring external Gemini API keys.
+  against primary scientific literature using Antigravity App (2.0) or Antigravity IDE's
+  own model and quota without requiring external Gemini API keys.
 ---
 
-# Clinical Trial Brochure Fact-Checking (Antigravity IDE Native Mode)
+# Clinical Trial Brochure Fact-Checking (Antigravity 앱 / IDE Native Mode)
 
-이 스킬을 사용하면 별도의 `GEMINI_API_KEY`나 외부 LLM 과금 없이 **현재 Antigravity IDE에 로그인된 모델과 사용량**만으로 임상 브로셔 팩트체크(스캔 PDF 시각 판독, 논문 검색, 임상 4대 기준 검증, 마크다운 리포트 생성)를 완수할 수 있습니다.
+이 스킬을 사용하면 별도의 `GEMINI_API_KEY`나 외부 LLM 과금 없이 **현재 Antigravity 앱(2.0) 또는 Antigravity IDE에 로그인된 모델과 사용량**만으로 임상 브로셔 팩트체크(스캔 PDF 시각 판독, 논문 검색, 임상 4대 기준 검증, 마크다운 리포트 생성)를 완수할 수 있습니다.
 
 ## 사전 스키마 참고
 `step1_claims.json` 및 `step4_raw_verifications.json`의 정확한 JSON 형식은 [references/schemas_guide.md](./references/schemas_guide.md)를 확인하세요.
@@ -39,7 +39,7 @@ description: >-
 - 샌드박스가 네트워크를 차단해 `fetch-papers`가 실패하면 해당 명령만 `BypassSandbox: true`로 재실행합니다.
 - 완료 후 `<JOB_DIR>/step2_3_papers.json`과 `<JOB_DIR>/step3_verification_inputs.json`을 읽습니다.
 
-### 4단계: Antigravity IDE 모델 기반 임상시험 팩트체크 판정 (IDE 자체 사용량 사용)
+### 4단계: Antigravity 앱/IDE 모델 기반 임상시험 팩트체크 판정 (자체 사용량 사용)
 `<JOB_DIR>/step3_verification_inputs.json`에서 `status == "READY_FOR_IDE_VERIFICATION"`인 모든 주장을 검토하여 `<JOB_DIR>/step4_raw_verifications.json`을 작성합니다.
 - 반드시 임상시험 4대 검증 기준을 모두 평가하세요:
   1. **수치 정확성**: `N`, `p-value`, `HR`, `OR`, `95% CI`, 중앙값, 백분율, 용량·투여기간, 차트/표 오타(`Odd raio` 등)
@@ -56,7 +56,7 @@ description: >-
 
 ### 5단계: 제로트러스트 가드레일 적용 및 최종 마크다운 보고서 생성
 ```powershell
-.\.venv\Scripts\python.exe scripts/ide_helper.py finalize-report --job-dir "<JOB_DIR>" --model-label "Antigravity IDE (<사용_모델명>)"
+.\.venv\Scripts\python.exe scripts/ide_helper.py finalize-report --job-dir "<JOB_DIR>" --model-label "Antigravity Native (<사용_모델명>)"
 ```
 - 파이썬 엔진이 자동으로 `verify_quote_in_source`(인용구 실존 교차검증)와 `ABSTRACT_ONLY` 격하 가드레일을 적용한 뒤 `output/report_<파일명>_<확장자>_<YYYYMMDD_HHMMSS>.md` 보고서를 생성합니다.
 - 생성된 보고서 경로와 핵심 발견 사항(불일치·주의 건, 수동 PDF 확보 필요 논문)을 사용자에게 보고합니다.
