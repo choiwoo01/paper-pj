@@ -215,7 +215,7 @@ def main(
     model: Optional[str] = typer.Option(
         None,
         "--model",
-        help="사용할 Gemini 모델명 덮어쓰기 (예: gemini-3.5-flash, gemini-4-hydrogen)",
+        help="사용할 Gemini 모델명 덮어쓰기 (예: gemini-2.5-flash, gemini-2.5-pro)",
     ),
     offline: bool = typer.Option(
         False,
@@ -299,6 +299,8 @@ def main(
 
     console.print(table)
     console.print(f"[bold green]보고서 생성 완료:[/bold green] {summary.report_path}")
+    if summary.csv_report_path is not None:
+        console.print(f"[bold green]CSV 요약 생성 완료:[/bold green] {summary.csv_report_path}")
     if summary.resumed_claims_skipped:
         console.print(f"[dim](--resume 재사용 주장: {summary.resumed_claims_skipped}건)[/dim]")
 

@@ -10,6 +10,15 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 APP_ROOT: Path = Path(__file__).resolve().parent
 
 
+_PLACEHOLDER_EMAILS = {
+    "your_email@example.com",
+    "your_name@company.com",
+    "user@example.com",
+    "example@example.com",
+    "your_email_here",
+}
+
+
 class AppSettings(BaseSettings):
     """애플리케이션 환경설정 (.env 및 OS 환경변수 로드, PC 이식성 지원)"""
 
@@ -24,7 +33,8 @@ class AppSettings(BaseSettings):
     # LLM Backend
     llm_backend: str = Field(default="antigravity", description="antigravity | gemini | vertex")
     gemini_api_key: Optional[str] = Field(default=None)
-    gemini_model: str = Field(default="gemini-3.5-flash")
+    gemini_model: str = Field(default="gemini-2.5-flash")
+    gemini_fallback_models: Optional[str] = Field(default=None)
     google_cloud_project: Optional[str] = Field(default=None)
     google_cloud_location: str = Field(default="us-central1")
     offline_mode: bool = Field(default=False)
@@ -68,10 +78,9 @@ class AppSettings(BaseSettings):
 
     @field_validator(
         "gemini_api_key",
+        "gemini_fallback_models",
         "google_cloud_project",
         "ncbi_api_key",
-        "ncbi_email",
-        "unpaywall_email",
         "serpapi_api_key",
         "http_proxy",
         "https_proxy",
@@ -86,6 +95,16 @@ class AppSettings(BaseSettings):
             return None
         stripped = str(value).strip()
         return stripped if stripped else None
+
+    @field_validator("ncbi_email", "unpaywall_email", mode="before")
+    @classmethod
+    def _clean_email_placeholder(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        stripped = str(value).strip()
+        if not stripped or stripped.lower() in _PLACEHOLDER_EMAILS:
+            return None
+        return stripped
 
     @field_validator(
         "input_dir",

@@ -42,5 +42,16 @@ if not exist ".env" (
 )
 
 set "PYTHONUTF8=1"
+set "FIRST_ARG=%~1"
+if not "%FIRST_ARG%"=="" (
+    if not "%FIRST_ARG:~0,1%"=="-" (
+        if exist "%FIRST_ARG%" (
+            if not exist "%FIRST_ARG%\*" (
+                .\.venv\Scripts\python.exe main.py --input %*
+                exit /b %errorlevel%
+            )
+        )
+    )
+)
 .\.venv\Scripts\python.exe main.py %*
 exit /b %errorlevel%

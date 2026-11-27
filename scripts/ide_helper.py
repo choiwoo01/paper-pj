@@ -20,8 +20,10 @@ if str(ROOT_DIR) not in sys.path:
 
 from config import AppSettings, load_app_settings
 from parsers.base import format_markdown_table, get_parser
+from parsers.claim_extractor import ClaimExtractor
 from parsers.pdf_parser import PdfParser
 from pipeline import compute_file_hash
+from reporter.csv_reporter import CsvReporter
 from reporter.markdown_reporter import MarkdownReporter
 from retrievers.citation_normalizer import CitationNormalizer
 from retrievers.manager import RetrievalManager
@@ -31,11 +33,16 @@ from schemas import (
     ExtractionResult,
     LLMClaimVerificationResponse,
     PageOrSlideContent,
+    ParsedDocument,
     RetrievedPaper,
     VerdictLevel,
 )
 from utils.logger import setup_logger
-from verifier.engine import apply_verification_guardrails, build_unverifiable_result
+from verifier.engine import (
+    apply_verification_guardrails,
+    build_unverifiable_result,
+    partition_claim_papers,
+)
 from verifier.prompts import build_verification_user_prompt
 
 app = typer.Typer(
@@ -142,6 +149,19 @@ def inspect_cmd(
         parsed_pages = parsed_doc.pages
         file_type = parsed_doc.file_type
 
+    deterministic_ext = ClaimExtractor(
+        citation_normalizer=CitationNormalizer(llm_client=None),
+        llm_client=None,
+    ).extract(
+        ParsedDocument(
+            source_file=str(resolved_input),
+            file_type=file_type,
+            total_pages_or_slides=len(parsed_pages),
+            pages=parsed_pages,
+        ),
+        file_hash=file_hash,
+    )
+
     inspect_payload = {
         "source_file": str(resolved_input),
         "file_type": file_type,
@@ -150,6 +170,8 @@ def inspect_cmd(
         "total_pages_or_slides": len(parsed_pages),
         "rendered_page_images": rendered_images,
         "pages": [p.model_dump() for p in parsed_pages],
+        "deterministic_claims": [c.model_dump() for c in deterministic_ext.claims],
+        "deterministic_references": [r.model_dump() for r in deterministic_ext.references],
     }
     inspect_path = job_dir / "step0_inspect.json"
     inspect_path.write_text(json.dumps(inspect_payload, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -234,13 +256,7 @@ def fetch_papers_cmd(
     # IDE 에이전트가 각 주장을 검증할 때 바로 참조할 수 있는 매핑 입력 파일 생성
     ver_inputs: Dict[str, dict] = {}
     for claim in extraction.claims:
-        mapped = [papers_by_id[rid] for rid in claim.reference_ids if rid in papers_by_id]
-        avail = [
-            p
-            for p in mapped
-            if p.content_status != ContentStatus.MISSING_FULLTEXT
-            and (p.sections or p.abstract_text)
-        ]
+        avail, missing_ref_ids = partition_claim_papers(claim, papers_by_id)
         if not avail:
             ver_inputs[claim.claim_id] = {
                 "status": "AUTO_UNVERIFIABLE",
@@ -250,7 +266,12 @@ def fetch_papers_cmd(
             ver_inputs[claim.claim_id] = {
                 "status": "READY_FOR_IDE_VERIFICATION",
                 "claim": claim.model_dump(),
-                "verification_prompt": build_verification_user_prompt(claim, avail),
+                "missing_ref_ids": missing_ref_ids,
+                "verification_prompt": build_verification_user_prompt(
+                    claim,
+                    avail,
+                    missing_ref_ids=missing_ref_ids,
+                ),
             }
 
     step3_inputs_path = job_dir / "step3_verification_inputs.json"
@@ -326,13 +347,7 @@ def finalize_report_cmd(
 
     verifications_map: Dict[str, ClaimVerificationResult] = {}
     for claim in extraction.claims:
-        mapped = [papers_by_id[rid] for rid in claim.reference_ids if rid in papers_by_id]
-        avail = [
-            p
-            for p in mapped
-            if p.content_status != ContentStatus.MISSING_FULLTEXT
-            and (p.sections or p.abstract_text)
-        ]
+        avail, missing_ref_ids = partition_claim_papers(claim, papers_by_id)
         if not avail:
             verifications_map[claim.claim_id] = build_unverifiable_result(claim, logger)
             continue
@@ -347,6 +362,7 @@ def finalize_report_cmd(
             llm_resp=llm_resp,
             available_papers=avail,
             logger=logger,
+            missing_ref_ids=missing_ref_ids,
         )
 
     step4_path = job_dir / "step4_verifications.json"
@@ -363,15 +379,21 @@ def finalize_report_cmd(
         verifications=ordered,
         backend_label=model_label,
     )
+    csv_report_path = CsvReporter().generate(
+        report_path=report_path,
+        extraction=extraction,
+        verifications=ordered,
+    )
 
     counts = Counter(v.verdict for v in ordered)
-    table = Table(title="임상시험 팩트체크 결과 요약 (Antigravity IDE 모드)")
+    table = Table(title="임상시험 팩트체크 결과 요약 (Antigravity 앱/IDE 모드)")
     table.add_column("판정 등급", style="cyan")
     table.add_column("건수", justify="right", style="bold")
     for level in VerdictLevel:
         table.add_row(level.value, str(counts.get(level, 0)))
     console.print(table)
     console.print(f"[bold green]보고서 생성 완료:[/bold green] {report_path.resolve()}")
+    console.print(f"[bold green]CSV 요약 생성 완료:[/bold green] {csv_report_path.resolve()}")
 
 
 if __name__ == "__main__":

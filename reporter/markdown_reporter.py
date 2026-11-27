@@ -137,10 +137,19 @@ class MarkdownReporter:
                 for claim in claims_by_page[page_no]:
                     ver = verdicts_by_id.get(claim.claim_id)
                     badge = _VERDICT_BADGE[ver.verdict] if ver else "미검증"
+                    dup_info = (
+                        f" *(반복 등장 페이지 병합: {', '.join(str(p) for p in claim.duplicate_pages)})*"
+                        if len(claim.duplicate_pages) > 1
+                        else ""
+                    )
                     lines.append(f"#### [{claim.claim_id}] {badge}")
                     lines.append("")
-                    lines.append(f"- **위치**: 페이지/슬라이드 {claim.page_or_slide} (`{claim.location_type.value}`)")
-                    lines.append(f"- **인용 표기 / 매핑 문헌**: {', '.join(claim.citation_markers) or '없음'} → {', '.join(claim.reference_ids) or '매핑 없음'}")
+                    lines.append(
+                        f"- **위치**: 페이지/슬라이드 {claim.page_or_slide} (`{claim.location_type.value}`){dup_info}"
+                    )
+                    lines.append(
+                        f"- **인용 표기 / 매핑 문헌**: {', '.join(claim.citation_markers) or '없음'} → {', '.join(claim.reference_ids) or '매핑 없음'}"
+                    )
                     lines.append("")
                     lines.append("| 구분 | 내용 |")
                     lines.append("| :--- | :--- |")
@@ -149,7 +158,12 @@ class MarkdownReporter:
                     if ver and ver.evidence_quotes:
                         quote_blocks: List[str] = []
                         for eq in ver.evidence_quotes:
-                            check_mark = "원문 대조 확인됨" if eq.quote_verified_in_source else "원문 대조 미확인(직접 점검 필요)"
+                            if not eq.quote_verified_in_source:
+                                check_mark = "원문 대조 미확인(직접 점검 필요)"
+                            elif not eq.quote_relevant_to_claim:
+                                check_mark = "원문 존재하나 직접 근거 아님(전문 확인 필요)"
+                            else:
+                                check_mark = "원문 대조 확인됨"
                             quote_blocks.append(
                                 f"[{eq.ref_id} · {eq.location} · {check_mark}] \"{_md_escape(eq.verbatim_quote)}\""
                             )
@@ -159,12 +173,24 @@ class MarkdownReporter:
 
                     lines.append("")
                     if ver:
-                        lines.append("**임상시험 4대 기준 검토**:")
-                        lines.append(f"- **수치 정확성**: {ver.dimensions.numerical_accuracy}")
-                        lines.append(f"- **통계적 유의성/과장**: {ver.dimensions.statistical_interpretation}")
-                        lines.append(f"- **연구 설계/대상군**: {ver.dimensions.study_design_and_population}")
-                        lines.append(f"- **안전성/단서 조항**: {ver.dimensions.safety_and_caveats}")
-                        lines.append("")
+                        if ver.verdict == VerdictLevel.ABSTRACT_ONLY:
+                            lines.append("<details>")
+                            lines.append("<summary>임상시험 4대 기준 검토 펼치기 (초록 범위 내 특이 모순 없음)</summary>")
+                            lines.append("")
+                            lines.append(f"- **수치 정확성**: {ver.dimensions.numerical_accuracy}")
+                            lines.append(f"- **통계적 유의성/과장**: {ver.dimensions.statistical_interpretation}")
+                            lines.append(f"- **연구 설계/대상군**: {ver.dimensions.study_design_and_population}")
+                            lines.append(f"- **안전성/단서 조항**: {ver.dimensions.safety_and_caveats}")
+                            lines.append("")
+                            lines.append("</details>")
+                            lines.append("")
+                        else:
+                            lines.append("**임상시험 4대 기준 검토**:")
+                            lines.append(f"- **수치 정확성**: {ver.dimensions.numerical_accuracy}")
+                            lines.append(f"- **통계적 유의성/과장**: {ver.dimensions.statistical_interpretation}")
+                            lines.append(f"- **연구 설계/대상군**: {ver.dimensions.study_design_and_population}")
+                            lines.append(f"- **안전성/단서 조항**: {ver.dimensions.safety_and_caveats}")
+                            lines.append("")
                         lines.append(f"- **상세 판정 사유**: {ver.rationale}")
                         if ver.suggested_revision:
                             lines.append(f"- **수정 권고안**: `{ver.suggested_revision}`")

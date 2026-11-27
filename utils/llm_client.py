@@ -29,11 +29,9 @@ from utils.http_client import create_http_client
 T = TypeVar("T", bound=BaseModel)
 
 _FALLBACK_GEMINI_MODELS = (
-    "gemini-3.5-flash",
-    "gemini-3.1-flash-lite",
-    "gemini-3.8-flash",
-    "gemini-4-hydrogen",
-    "gemini-3-flash-preview",
+    "gemini-2.5-flash",
+    "gemini-2.5-pro",
+    "gemini-2.0-flash",
 )
 
 
@@ -129,7 +127,13 @@ class GoogleGenAIClient(BaseLLMClient):
         if self.settings.llm_backend != "gemini":
             return [self.model]
         candidates = [self.model]
-        for fb in _FALLBACK_GEMINI_MODELS:
+        raw_fb = self.settings.gemini_fallback_models
+        fallback_list = (
+            [m.strip() for m in raw_fb.split(",") if m.strip()]
+            if raw_fb
+            else list(_FALLBACK_GEMINI_MODELS)
+        )
+        for fb in fallback_list:
             if fb not in candidates:
                 candidates.append(fb)
         return candidates
@@ -245,6 +249,8 @@ def _find_best_matching_sentence(paper_text: str, keywords: List[str]) -> tuple[
         stripped = line.strip()
         if not stripped:
             continue
+        if stripped.startswith(("--- Reference ", "Paper Title:", "Citation:")):
+            continue
         if stripped.startswith("[Section:") and stripped.endswith("]"):
             current_loc = stripped[len("[Section:") : -1].strip()
             continue
@@ -263,7 +269,12 @@ def _find_best_matching_sentence(paper_text: str, keywords: List[str]) -> tuple[
 
     if not best_sentence:
         first_line = next(
-            (ln.strip() for ln in paper_text.splitlines() if ln.strip() and not ln.strip().startswith("[")),
+            (
+                ln.strip()
+                for ln in paper_text.splitlines()
+                if ln.strip()
+                and not ln.strip().startswith(("[", "--- Reference ", "Paper Title:", "Citation:"))
+            ),
             "",
         )
         best_sentence = first_line[:300]
@@ -331,6 +342,14 @@ class OfflineHeuristicLLMClient(BaseLLMClient):
         for chr_val in claim_hrs:
             if paper_hrs and chr_val not in paper_hrs:
                 mismatches.append(f"Hazard Ratio 불일치: 자료 'HR {chr_val}' vs 원문 HR {', '.join(dict.fromkeys(paper_hrs))}")
+                issue_categories.append("수치 오기")
+
+        # 2b) OR 비교
+        claim_ors = _OFFLINE_OR_RE.findall(claim_text)
+        paper_ors = _OFFLINE_OR_RE.findall(paper_text)
+        for cor_val in claim_ors:
+            if paper_ors and cor_val not in paper_ors:
+                mismatches.append(f"Odds Ratio 불일치: 자료 'OR {cor_val}' vs 원문 OR {', '.join(dict.fromkeys(paper_ors))}")
                 issue_categories.append("수치 오기")
 
         # 3) 95% CI 비교

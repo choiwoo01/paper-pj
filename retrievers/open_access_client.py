@@ -14,11 +14,19 @@ EUROPE_PMC_SEARCH = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
 EUROPE_PMC_FULLTEXT = "https://www.ebi.ac.uk/europepmc/webservices/rest/{pmcid}/fullTextXML"
 NCBI_PMC_EFETCH = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"
 UNPAYWALL_API = "https://api.unpaywall.org/v2/{doi}"
+OPENALEX_WORKS_API = "https://api.openalex.org/works/https://doi.org/{doi}"
+
+
+def _is_valid_contact_email(email: Optional[str]) -> bool:
+    if not email or "@" not in email:
+        return False
+    local, domain = email.strip().split("@", 1)
+    return bool(local and "." in domain)
 
 
 class OpenAccessClient:
     """
-    Europe PMC, NCBI PMC 및 Unpaywall API를 통해 합법적인 Open Access
+    Europe PMC, NCBI PMC, Unpaywall 및 OpenAlex API를 통해 합법적인 Open Access
     Full-Text XML 또는 PDF 원문을 확보합니다.
     """
 
@@ -61,6 +69,11 @@ class OpenAccessClient:
         # 4) Unpaywall API 합법적 OA PDF 다운로드
         if citation.doi:
             res = self._try_unpaywall_pdf(citation.doi, paper_cache_dir, notes)
+            if res is not None:
+                return res
+
+            # 5) OpenAlex Works API 합법적 OA PDF 폴백 (이메일 미설정 시에도 동작)
+            res = self._try_openalex_pdf(citation.doi, paper_cache_dir, notes)
             if res is not None:
                 return res
 
@@ -174,11 +187,11 @@ class OpenAccessClient:
         notes: List[str],
     ) -> Optional[Tuple[RetrievalSource, str, Optional[str], List[PaperSection], List[str]]]:
         email = self.settings.unpaywall_email or self.settings.ncbi_email
-        if not email:
-            notes.append("UNPAYWALL_EMAIL 미설정으로 Unpaywall 조회 생략")
+        if not _is_valid_contact_email(email):
+            notes.append("유효한 UNPAYWALL_EMAIL 미설정으로 Unpaywall 조회 생략 (OpenAlex 폴백 시도)")
             return None
 
-        api_url = UNPAYWALL_API.format(doi=quote(doi, safe=""))
+        api_url = UNPAYWALL_API.format(doi=quote(doi, safe="/"))
         try:
             resp = self.http_client.get(api_url, params={"email": email})
             if resp.status_code != 200:
@@ -202,28 +215,89 @@ class OpenAccessClient:
                 notes.append(f"Unpaywall OA이나 직접 PDF URL 없음 (DOI={doi})")
                 return None
 
-            pdf_resp = self.http_client.get(pdf_url)
-            pdf_resp.raise_for_status()
-            if not pdf_resp.content.startswith(b"%PDF"):
-                notes.append(f"Unpaywall PDF 링크가 유효한 PDF 바이너리를 반환하지 않음 ({pdf_url})")
-                return None
-
-            paper_cache_dir.mkdir(parents=True, exist_ok=True)
-            pdf_path = paper_cache_dir / "unpaywall_paper.pdf"
-            pdf_path.write_bytes(pdf_resp.content)
-            abstract_text, sections = extract_sections_from_pdf(pdf_path)
-            if not sections:
-                notes.append("Unpaywall PDF 텍스트 추출 결과 없음")
-                return None
-
-            notes.append(f"Unpaywall 합법적 OA PDF 다운로드 성공 ({pdf_url})")
-            return (
-                RetrievalSource.UNPAYWALL_PDF,
-                str(pdf_path),
-                abstract_text,
-                sections,
-                notes,
+            return self._download_and_parse_oa_pdf(
+                pdf_url=pdf_url,
+                source=RetrievalSource.UNPAYWALL_PDF,
+                cache_path=paper_cache_dir / "unpaywall_paper.pdf",
+                source_label="Unpaywall",
+                notes=notes,
             )
         except Exception as exc:
             notes.append(f"Unpaywall 조회/다운로드 오류 (DOI={doi}): {exc}")
             return None
+
+    def _try_openalex_pdf(
+        self,
+        doi: str,
+        paper_cache_dir: Path,
+        notes: List[str],
+    ) -> Optional[Tuple[RetrievalSource, str, Optional[str], List[PaperSection], List[str]]]:
+        api_url = OPENALEX_WORKS_API.format(doi=quote(doi, safe="/"))
+        email = self.settings.unpaywall_email or self.settings.ncbi_email
+        params = {"mailto": email} if _is_valid_contact_email(email) else {}
+        try:
+            resp = self.http_client.get(api_url, params=params)
+            if resp.status_code != 200:
+                notes.append(f"OpenAlex 조회 결과 없음 (status={resp.status_code}, DOI={doi})")
+                return None
+            data = resp.json()
+            oa_info = data.get("open_access") or {}
+            if not oa_info.get("is_oa"):
+                notes.append(f"OpenAlex 비오픈액세스/유료 논문 확인 (is_oa=false, DOI={doi})")
+                return None
+
+            pdf_url: Optional[str] = None
+            best_loc = data.get("best_oa_location") or {}
+            pdf_url = best_loc.get("pdf_url")
+            if not pdf_url:
+                for loc in data.get("locations") or []:
+                    if loc.get("pdf_url"):
+                        pdf_url = loc["pdf_url"]
+                        break
+            if not pdf_url and isinstance(oa_info.get("oa_url"), str) and ".pdf" in oa_info["oa_url"].lower():
+                pdf_url = oa_info["oa_url"]
+
+            if not pdf_url:
+                notes.append(f"OpenAlex OA이나 직접 PDF URL 없음 (DOI={doi})")
+                return None
+
+            return self._download_and_parse_oa_pdf(
+                pdf_url=pdf_url,
+                source=RetrievalSource.OPENALEX_PDF,
+                cache_path=paper_cache_dir / "openalex_paper.pdf",
+                source_label="OpenAlex",
+                notes=notes,
+            )
+        except Exception as exc:
+            notes.append(f"OpenAlex 조회/다운로드 오류 (DOI={doi}): {exc}")
+            return None
+
+    def _download_and_parse_oa_pdf(
+        self,
+        pdf_url: str,
+        source: RetrievalSource,
+        cache_path: Path,
+        source_label: str,
+        notes: List[str],
+    ) -> Optional[Tuple[RetrievalSource, str, Optional[str], List[PaperSection], List[str]]]:
+        pdf_resp = self.http_client.get(pdf_url)
+        pdf_resp.raise_for_status()
+        if not pdf_resp.content.startswith(b"%PDF"):
+            notes.append(f"{source_label} PDF 링크가 유효한 PDF 바이너리를 반환하지 않음 ({pdf_url})")
+            return None
+
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        cache_path.write_bytes(pdf_resp.content)
+        abstract_text, sections = extract_sections_from_pdf(cache_path)
+        if not sections:
+            notes.append(f"{source_label} PDF 텍스트 추출 결과 없음")
+            return None
+
+        notes.append(f"{source_label} 합법적 OA PDF 다운로드 성공 ({pdf_url})")
+        return (
+            source,
+            str(cache_path),
+            abstract_text,
+            sections,
+            notes,
+        )

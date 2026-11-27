@@ -30,12 +30,18 @@ _AUTHOR_YEAR_MARKER_RE = re.compile(
     r"(\([A-Z][A-Za-z\-']+(?:\s+et\s+al\.?|\s+(?:&|and)\s+[A-Z][A-Za-z\-']+)?,\s*(?:19\d{2}|20[0-3]\d)[a-z]?\))"
 )
 _CLINICAL_SIGNAL_RE = re.compile(
-    r"(?:\bN\s*=|\bn\s*=|\bHR\b|\bOR\b|\bRR\b|Odd\s*rai?o|\bp\s*[<=>≤≥]|\bCI\b|%|개월|months?|Phase\s*[123I]|"
-    r"중앙값|median|무진행|생존|발생률|도달률|위험|유의|PFS|OS|ORR|SAMS|LDL|이상반응|부작용|안전성|유효성|입증|mg\b|\[Chart:)",
+    r"(?:\bN\s*=|\bn\s*=|\bHR\b|\bOR\b|\bRR\b|\bARR\b|\bRRR\b|\bNNT\b|\bNNH\b|Odd\s*rai?o|"
+    r"\bp\s*[<=>≤≥]|\bCI\b|\bIQR\b|%|개월|months?|Phase\s*[1-4I]+|"
+    r"중앙값|median|무진행|생존|발생률|도달률|위험|유의|비열등|우월성|위약|"
+    r"mPFS|mOS|PFS|OS|DFS|EFS|ORR|DCR|DoR|RECIST|irAE|Grade\s*(?:≥|>=|>)?\s*[1-5]|"
+    r"MACE|LDL-?C|HbA1c|eGFR|UACR|ACR20|ACR50|ACR70|PASI\s*\d+|EASI-?\d+|DAS28|"
+    r"SAMS|이상반응|부작용|안전성|유효성|입증|mg\b|\[Chart:)",
     re.IGNORECASE,
 )
 _QUANT_OR_SENTENCE_RE = re.compile(
-    r"(?:\bN\s*=|\bn\s*=|\bHR\b|\bOR\b|\bRR\b|Odd\s*rai?o|\bp\s*[<=>≤≥]|%|개월|months?|\d+(?:\.\d+)?\s*mg\b|[.!?]$|(?:다|요)\.$|\[Chart:)",
+    r"(?:\bN\s*=|\bn\s*=|\bHR\b|\bOR\b|\bRR\b|\bNNT\b|\bIQR\b|Odd\s*rai?o|"
+    r"\bp\s*[<=>≤≥]|%|개월|months?|주|weeks?|\d+(?:\.\d+)?\s*(?:mg|g|mcg|IU|mL)\b|"
+    r"[.!?]$|(?:다|요|음|임)\.$|\[Chart:)",
     re.IGNORECASE,
 )
 _SLIDE_HEADING_RE = re.compile(r"^\s*\d+\.\s+[^.!?]+$")
@@ -294,8 +300,10 @@ class ClaimExtractor:
 
         references = list(references_by_id.values())
 
-        # 2) 페이지별 검증 대상 주장(Claim) 추출 및 서지정보 매핑
+        # 2) 페이지별 검증 대상 주장(Claim) 추출, 서지정보 매핑 및 중복 주장 병합
         claims: List[ClaimItem] = []
+        seen_claim_index: Dict[Tuple[str, str, Tuple[str, ...]], int] = {}
+
         for page in parsed_doc.pages:
             if page.page_or_slide in ref_pages and not page.tables:
                 continue
@@ -337,6 +345,30 @@ class ClaimExtractor:
                         else f"[표/페이지 각주 단서] {notes_str}"
                     )
 
+                dedupe_key = (
+                    loc_type.value,
+                    " ".join(claim_text.split()),
+                    tuple(sorted(ref_ids)),
+                )
+                if dedupe_key in seen_claim_index:
+                    first_item = claims[seen_claim_index[dedupe_key]]
+                    pages_merged = list(
+                        first_item.duplicate_pages or [first_item.page_or_slide]
+                    )
+                    if page.page_or_slide not in pages_merged:
+                        pages_merged.append(page.page_or_slide)
+                    merged_markers = list(
+                        dict.fromkeys([*first_item.citation_markers, *markers])
+                    )
+                    claims[seen_claim_index[dedupe_key]] = first_item.model_copy(
+                        update={
+                            "duplicate_pages": pages_merged,
+                            "citation_markers": merged_markers,
+                        }
+                    )
+                    continue
+
+                seen_claim_index[dedupe_key] = len(claims)
                 claims.append(
                     ClaimItem(
                         claim_id=f"claim_p{page.page_or_slide:02d}_{idx:02d}",

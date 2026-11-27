@@ -63,11 +63,14 @@ python3 --version
    > `"input 폴더의 brochure.pdf 팩트체크해줘"`
 
 에이전트는 다음 순서로 자동 진행합니다.
-1. `scripts/ide_helper.py inspect` 실행 → 텍스트·표·각주 추출 및 스캔/차트 PDF 페이지 JPEG 이미지 렌더링
-2. Antigravity 모델이 렌더링된 페이지 이미지와 텍스트를 직접 판독해 주장·인용 서지정보를 `step1_claims.json`으로 구조화
-3. `scripts/ide_helper.py fetch-papers` 실행 → 로컬 폴더 우선 매칭 후 PubMed / Europe PMC / NCBI PMC / Unpaywall에서 원문·초록 확보
+1. `scripts/ide_helper.py inspect` 실행 → 텍스트·표·각주·결정적 후보 주장 스켈레톤(`deterministic_claims`) 추출 및 스캔/차트 PDF 페이지 JPEG 이미지 렌더링
+2. Antigravity 모델이 스켈레톤과 렌더링된 페이지 이미지를 판독해 주장·인용 서지정보를 `step1_claims.json`으로 구조화
+3. `scripts/ide_helper.py fetch-papers` 실행 → 로컬 폴더 우선 매칭 후 PubMed / Europe PMC / NCBI PMC / Unpaywall / OpenAlex에서 원문·초록 확보
 4. Antigravity 모델이 임상시험 4대 기준으로 각 주장을 판정하고 논문 원문 발췌문(`verbatim_quote`) 기록
-5. `scripts/ide_helper.py finalize-report` 실행 → 제로트러스트 가드레일(원문 인용구 교차검증, 초록 전용 격하) 적용 후 `output/` 폴더에 마크다운 보고서 생성
+5. `scripts/ide_helper.py finalize-report` 실행 → 제로트러스트 가드레일(수치·부등호 100% 대조, 다중 인용·초록 전용 격하) 적용 후 `output/` 폴더에 마크다운(`.md`) 보고서와 검토용 `.csv` 요약 파일 동시 생성
+
+> [!TIP]
+> **Windows 탐색기 드래그앤드롭 실행**: CLI 설정(`.env`)을 사용하는 환경에서는 탐색기에서 브로셔 파일(`.pdf`, `.pptx`, `.docx`)을 `run.bat` 아이콘 위에 끌어다 놓기만 해도 자동으로 `--input` 검증이 시작됩니다.
 
 ---
 
@@ -76,7 +79,7 @@ python3 --version
 일반 Antigravity 앱 환경에서 처음 사용할 때 아래 두 가지 권한·경로 동작을 미리 알아두시면 막힘없이 진행할 수 있습니다.
 
 ### 참고 1. 외부 논문 조회 승인 (`Terminal Sandbox`)
-- Antigravity 앱 **Settings**에서 **Terminal Sandbox**(또는 프로젝트별 **Sandbox Mode** / **Internet Access Policy**)가 켜져 있으면, 2~3단계(`scripts/ide_helper.py fetch-papers`)가 PubMed(`eutils.ncbi.nlm.nih.gov`), Europe PMC(`www.ebi.ac.uk`), Unpaywall(`api.unpaywall.org`)에 접속할 때 샌드박스 차단으로 네트워크 접근 확인 요청이 뜰 수 있습니다.
+- Antigravity 앱 **Settings**에서 **Terminal Sandbox**(또는 프로젝트별 **Sandbox Mode** / **Internet Access Policy**)가 켜져 있으면, 2~3단계(`scripts/ide_helper.py fetch-papers`)가 PubMed(`eutils.ncbi.nlm.nih.gov`), Europe PMC(`www.ebi.ac.uk`), Unpaywall(`api.unpaywall.org`), OpenAlex(`api.openalex.org`)에 접속할 때 샌드박스 차단으로 네트워크 접근 확인 요청이 뜰 수 있습니다.
 - **조치 방법**: 확인 창이 뜨면 허용해 주시면 정상적으로 논문을 조회·다운로드합니다. 한 번 확보된 논문은 `cache/papers/`에 저장되므로 동일 논문 재검증 시에는 네트워크 요청 없이 캐시를 재사용합니다.
 
 ### 참고 2. 파일 위치 (`Non-Workspace File Access`)

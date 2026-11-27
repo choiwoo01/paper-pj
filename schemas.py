@@ -73,6 +73,10 @@ class ClaimItem(BaseModel):
         default_factory=list,
         description="매핑된 NormalizedCitation.ref_id 목록",
     )
+    duplicate_pages: List[int] = Field(
+        default_factory=list,
+        description="동일 주장 문구가 반복 등장한 페이지/슬라이드 번호 목록",
+    )
 
 
 class ExtractionResult(BaseModel):
@@ -101,6 +105,7 @@ class RetrievalSource(str, Enum):
     PMC_FULLTEXT = "PMC Full-Text"
     EUROPE_PMC_FULLTEXT = "Europe PMC Full-Text"
     UNPAYWALL_PDF = "Unpaywall OA PDF"
+    OPENALEX_PDF = "OpenAlex OA PDF"
     PUBMED_ABSTRACT = "PubMed Abstract"
     GOOGLE_SCHOLAR = "Google Scholar"
     FAILED = "Failed"
@@ -148,6 +153,10 @@ class EvidenceQuote(BaseModel):
     quote_verified_in_source: bool = Field(
         default=False,
         description="파이썬 후처리 로직이 실제 논문 텍스트 내 존재 여부를 교차 확인한 플래그",
+    )
+    quote_relevant_to_claim: bool = Field(
+        default=True,
+        description="발췌 인용구가 주장의 핵심 수치/임상 지표와 직접 관련 있는지 여부",
     )
 
 

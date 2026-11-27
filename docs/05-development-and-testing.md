@@ -1,6 +1,6 @@
 # 05. 개발 · 테스트 및 유지보수 가이드
 
-이 문서는 로컬 개발 환경 구성, 샘플 데이터 기반 오프라인 검증, `pytest` 테스트 스위트 구조 및 LLM 클라이언트·파서·리트리버 확장 방법을 설명합니다.
+이 문서는 로컬 개발 환경 구성, 샘플 데이터 및 다질환 정량 벤치마크 실행, `pytest` 테스트 스위트 구조 및 LLM 클라이언트·파서·리트리버 확장 방법을 설명합니다.
 
 ---
 
@@ -8,7 +8,7 @@
 
 - **지원 Python 버전**: Python `>=3.10` ([`pyproject.toml`](../pyproject.toml))
 - **주요 의존성 ([`requirements.txt`](../requirements.txt))**:
-  - **문서 파싱**: `PyMuPDF>=1.24.0`, `pdfplumber>=0.11.0`, `python-pptx>=1.0.0`, `python-docx>=1.1.2`, `lxml>=5.2.0`
+  - **문서·논문 파싱**: `PyMuPDF>=1.24.0`, `pdfplumber>=0.11.0`, `python-pptx>=1.0.0`, `python-docx>=1.1.2`, `lxml>=5.2.0`
   - **LLM / CLI / 설정**: `google-genai>=1.5.0`, `pydantic>=2.7.0`, `pydantic-settings>=2.3.0`, `python-dotenv>=1.0.1`, `typer>=0.12.0`, `rich>=13.7.0`
   - **검색 / 매칭 / 네트워크**: `httpx>=0.27.0`, `tenacity>=8.3.0`, `rapidfuzz>=3.9.0`
   - **테스트 및 픽스처**: `pytest>=8.2.0`, `reportlab>=4.2.0`
@@ -22,23 +22,44 @@
 
 ---
 
-## 2. 샘플 데이터 생성 및 오프라인 드라이런
+## 2. 다질환·다포맷 정량 벤치마크 (`evals/` + `scripts/run_benchmark.py`)
 
-[`scripts/generate_samples.py`](../scripts/generate_samples.py)를 실행하면 실제 약물명이 아닌 가상의 임상시험 브로셔·강연자료(`samples/sample_lecture.pptx`, `samples/sample_brochure.docx`, `samples/sample_brochure.pdf`)와 모의 참고논문 PDF(`samples/references/`)를 생성할 수 있습니다.
+배관 검증(단위·통합 테스트)과 별개로 [`evals/benchmark_suite.py`](../evals/benchmark_suite.py)는 외부 네트워크 없이 재현 가능한 **4개 시나리오(종양학 `.pptx`, 심혈관 2단 논문 PDF+표 `.pdf`, 내분비·면역 `.docx`, 가드레일 혼합 케이스) 24개 임상 주장 + 12건 적대적 인용구 수치 변조 케이스(총 36건)**의 정확도를 정량 측정합니다.
+
+```powershell
+.\.venv\Scripts\python.exe scripts/run_benchmark.py
+```
+
+| 평가 지표 | 실측 결과 |
+| :--- | :---: |
+| 평가 대상 임상 주장 (4개 시나리오) | **24건** |
+| 결함 검출률 (Recall) | **100.0% (16/16)** |
+| 결함 정밀도 (Precision) | **100.0%** |
+| 정상 주장 오탐률 (False Positive Rate) | **0.0% (0/8)** |
+| 5단계 판정 등급 정확 일치율 | **100.0% (24/24)** |
+| 적대적 수치·부등호 환각 차단율 (`HR 0.72` vs `0.78`, `p=0.04` vs `0.06` 등) | **100.0% (8/8)** |
+| 정상 표기 변형(en-dash·천 단위 콤마·줄바꿈·`≤`) 허용률 | **100.0% (4/4)** |
+| 2단 논문 PDF 통계 표 추출 / 반복 주장 병합 / CSV 요약 생성 | **모두 PASS** |
+
+---
+
+## 3. 샘플 데이터 생성 및 오프라인 드라이런
+
+[`scripts/generate_samples.py`](../scripts/generate_samples.py)를 실행하면 가상의 임상시험 브로셔·강연자료(`samples/sample_lecture.pptx`, `samples/sample_brochure.docx`, `samples/sample_brochure.pdf`)와 모의 참고논문 PDF(`samples/references/`)를 생성할 수 있습니다.
 
 ```powershell
 # 1. 샘플 자료 및 모의 논문 PDF 생성
 .\.venv\Scripts\python.exe scripts/generate_samples.py
 
-# 2. API 키 없이 오프라인 전체 파이프라인 검증
+# 2. API 키 없이 오프라인 전체 파이프라인 검증 (.md + .csv 생성)
 .\.venv\Scripts\python.exe main.py --input samples/sample_lecture.pptx --ref-dir samples/references --output ./output --offline
 ```
 
 ---
 
-## 3. 테스트 스위트 구조 (`tests/`)
+## 4. 테스트 스위트 구조 (`tests/`)
 
-현재 테스트 스위트는 총 **8개 테스트 모듈 / 26개 테스트 함수**로 구성되어 있으며 외부 네트워크나 유료 API 키 없이도 모의 객체(`MockTransport`, 가짜 SDK/LLM 클라이언트)로 전 단계를 검증합니다.
+현재 테스트 스위트는 총 **9개 테스트 모듈 / 32개 테스트 함수**로 구성되어 있으며 외부 네트워크나 유료 API 키 없이도 모의 객체(`MockTransport`, 가짜 SDK/LLM 클라이언트)로 전 단계를 검증합니다.
 
 | 테스트 파일 | 테스트 수 | 주요 검증 대상 |
 | :--- | :---: | :--- |
@@ -51,10 +72,11 @@
 | `tests/test_reporter.py` | 1 | 종단간(End-to-End) 파이프라인 실행, 마크다운 4대 섹션 생성, 신규 PDF 추가 후 `--resume` 재검증 업그레이드 |
 | `tests/test_zero_trust_and_portability.py` | 5 | 통이미지 스캔 PDF의 오프라인 Fail-Fast 및 Vision 파싱, 주장 0건 Fail-Fast 실패 보고서, 하이픈 저자(`J-J Cha`)+Title-First 및 PubMed 권/페이지 검색, 허위 인용구 강등, 알파벳 각주(`ᵃ`) 및 `--setup --project-dir` PC 이식성 |
 | `tests/test_ide_skill_and_antigravity_backend.py` | 4 | 기본 백엔드 `antigravity` 확인, `AntigravitySDKClient` 미설치 안내 및 모의 SDK 파싱, `ide_helper.py` API 키 없는 End-to-End 3단계(`inspect`→`fetch-papers`→`finalize-report`), `GEMINI.md` 및 `SKILL.md` 유효성 |
+| `tests/test_benchmark_and_p0_fixes.py` | 6 | 수치·부등호 환각 차단, 다중 인용 부분 미확보 강등 + 논문 제목 매칭, 허위 `MISMATCH` 강등 + 무관 인용구 플래그, Unpaywall 플레이스홀더 필터 + OpenAlex 폴백, 2단 논문 PDF 표 추출 + 중복 주장 병합, 다질환 정량 벤치마크 및 CSV 출력 임계치 검증 |
 
 ---
 
-## 4. LLM 백엔드 구현 (`utils/llm_client.py`)
+## 5. LLM 백엔드 구현 (`utils/llm_client.py`)
 
 `build_llm_client(settings, logger)`는 다음 3종 클라이언트 중 하나를 생성합니다.
 
@@ -63,22 +85,15 @@
    - 이미지 파싱(`generate_structured_from_image`) 시 `work_dir/_tmp_vision/`에 임시 이미지를 기록한 뒤 에이전트에 파일 읽기를 지시하고 `finally`에서 즉시 삭제합니다.
 2. **`GoogleGenAIClient`** (`--backend gemini` 또는 `--backend vertex`):
    - `google-genai` 공식 SDK에 `create_http_client(settings, timeout=120.0)`(사내 프록시·SSL 컨텍스트 포함)을 연결합니다.
-   - `--backend gemini` 실행 시 일시적 모델 오류(`404`, `429`, `500`, `502`, `503`, `504`, `unavailable`, `deadline_exceeded`, `high demand`, `rate limit`, `resource exhausted`)가 발생하면 설정 모델에서 다음 폴백 후보 순으로 자동 전환합니다:
-     `gemini-3.5-flash` → `gemini-3.1-flash-lite` → `gemini-3.8-flash` → `gemini-4-hydrogen` → `gemini-3-flash-preview`.
+   - `--backend gemini` 실행 시 일시적 모델 오류(`404`, `429`, `500`, `502`, `503`, `504`, `unavailable`, `deadline_exceeded`, `high demand`, `rate limit`, `resource exhausted`)가 발생하면 설정 모델에서 다음 공식 폴백 후보 순으로 자동 전환합니다:
+     `gemini-2.5-flash` → `gemini-2.5-pro` → `gemini-2.0-flash` (또는 `.env`의 `GEMINI_FALLBACK_MODELS` 오버라이드).
 3. **`OfflineHeuristicLLMClient`** (`--offline`):
-   - 정규표현식으로 `N`, `HR`, `95% CI`, `개월(months)`, `p-value`, 하위군/탐색적 과장 단서를 대조하고 `_find_best_matching_sentence`로 원문 발췌문을 선택해 네트워크/API 키 없이도 파이프라인을 검증합니다.
+   - 정규표현식으로 `N`, `HR`, `OR`, `95% CI`, `개월(months)`, `p-value`, 하위군/탐색적 과장 단서를 대조하고 `_find_best_matching_sentence`(프롬프트 메타데이터 헤더 제외)로 원문 발췌문을 선택해 네트워크/API 키 없이도 파이프라인을 검증합니다.
 
 ---
 
-## 5. 모듈 확장 가이드
+## 6. 모듈 확장 가이드
 
-- **새 문서 포맷 파서 추가**:
-  1. `parsers/base.py`의 `BaseDocumentParser`를 상속하는 파서를 작성해 `ParsedDocument`를 반환하도록 구현합니다.
-  2. `parsers/base.py`의 `get_parser()` 확장자 분기에 등록하고, 필요 시 `scripts/ide_helper.py inspect`의 비-PDF 분기 연동 여부를 확인합니다.
-- **새 학술 DB / 사내 문헌 저장소 추가**:
-  1. `utils/http_client.py`의 `create_http_client(settings)`를 공유받아 사내 프록시·CA 설정을 자동 준수하도록 구현합니다.
-  2. 서지정보 파라미터는 반드시 `NormalizedCitation`만 받도록 제한해 데이터 격리 경계를 지킵니다.
-  3. `retrievers/manager.py`의 `RetrievalManager.retrieve_paper()` 폴백 체인에 연결합니다.
-- **임상 검증 기준 또는 스키마 수정**:
-  1. `schemas.py`의 `LLMClaimVerificationResponse`를 수정할 때는 GCP Vertex AI JSON Schema 제약(`dict`·복잡 `Union` 지양, 평탄화 구조)을 유지해야 합니다.
-  2. 동시에 `.agents/skills/clinical-factcheck/references/schemas_guide.md`와 `verifier/prompts.py`를 함께 갱신해 CLI 모드와 Antigravity Native 모드의 출력 계약을 일치시키세요.
+- **새 문서 포맷 파서 추가**: `parsers/base.py`의 `BaseDocumentParser` 상속 구현 후 `get_parser()`에 등록합니다.
+- **새 학술 DB / 사내 문헌 저장소 추가**: `utils/http_client.py`의 `create_http_client(settings)`를 공유받고 파라미터를 `NormalizedCitation`으로 제한한 뒤 `retrievers/manager.py` 폴백 체인에 연결합니다.
+- **임상 검증 기준 또는 스키마 수정**: `schemas.py`의 `LLMClaimVerificationResponse`(GCP Vertex AI 평탄화 스키마 호환 유지)와 `.agents/skills/clinical-factcheck/references/schemas_guide.md`, `verifier/prompts.py`를 함께 갱신하세요.

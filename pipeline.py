@@ -12,6 +12,7 @@ from pydantic import TypeAdapter
 from config import AppSettings
 from parsers.base import get_parser
 from parsers.claim_extractor import ClaimExtractor
+from reporter.csv_reporter import CsvReporter
 from reporter.markdown_reporter import MarkdownReporter
 from retrievers.citation_normalizer import CitationNormalizer
 from retrievers.manager import RetrievalManager
@@ -23,7 +24,7 @@ from schemas import (
     VerdictLevel,
 )
 from utils.llm_client import build_llm_client
-from verifier.engine import VerificationEngine
+from verifier.engine import VerificationEngine, build_execution_error_result
 
 _PAPERS_ADAPTER = TypeAdapter(Dict[str, RetrievedPaper])
 _VERIFICATIONS_ADAPTER = TypeAdapter(Dict[str, ClaimVerificationResult])
@@ -45,6 +46,7 @@ class PipelineRunSummary:
     verifications: List[ClaimVerificationResult]
     workspace_dir: Path
     resumed_claims_skipped: int
+    csv_report_path: Path | None = None
 
 
 class FactCheckPipeline:
@@ -201,7 +203,10 @@ class FactCheckPipeline:
                     self.logger.info("[%s] 이전 검증 결과 재사용 (%s)", claim.claim_id, existing.verdict.value)
                     continue
 
-                res = engine.verify_claim(claim, papers_by_id)
+                try:
+                    res = engine.verify_claim(claim, papers_by_id)
+                except Exception as exc:
+                    res = build_execution_error_result(claim, exc, self.logger)
                 verifications_map[claim.claim_id] = res
                 # 중단 지점 재개 보장을 위해 매 주장 검증 후 즉시 저장
                 step4_path.write_text(
@@ -231,7 +236,16 @@ class FactCheckPipeline:
                 verifications=ordered_verifications,
                 backend_label=backend_label,
             )
-            self.logger.info("[5단계] 마크다운 보고서 생성 완료: %s", report_path)
+            csv_report_path = CsvReporter().generate(
+                report_path=report_path,
+                extraction=extraction,
+                verifications=ordered_verifications,
+            )
+            self.logger.info(
+                "[5단계] 보고서 생성 완료: %s (CSV: %s)",
+                report_path,
+                csv_report_path,
+            )
 
             return PipelineRunSummary(
                 report_path=report_path,
@@ -240,6 +254,7 @@ class FactCheckPipeline:
                 verifications=ordered_verifications,
                 workspace_dir=job_dir,
                 resumed_claims_skipped=resumed_skipped,
+                csv_report_path=csv_report_path,
             )
         finally:
             retrieval_manager.close()
